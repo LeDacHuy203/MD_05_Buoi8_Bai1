@@ -1,0 +1,55 @@
+name: QuickBite CI — Verify Docker Socket (DooD)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_NAME: quickbite-demo
+
+jobs:
+  verify-dood:
+    name: Kiểm chứng Docker Daemon & Build Image (DooD)
+    runs-on: self-hosted
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Kiểm tra thông tin Runner & quyền truy cập Docker Socket
+        run: |
+          echo "=== Runner Identity ==="
+          id
+          hostname
+          echo "=== Docker Socket Inspection ==="
+          ls -la /var/run/docker.sock
+
+      - name: Kiểm chứng kết nối Docker Daemon (docker version & docker info)
+        run: |
+          docker version
+          echo "=== Docker Daemon Info ==="
+          docker info
+
+      - name: Build Docker image QuickBite (docker build)
+        run: |
+          IMAGE_TAG="${IMAGE_NAME}:${GITHUB_SHA::7}"
+          echo "IMAGE_TAG=${IMAGE_TAG}" >> "$GITHUB_ENV"
+          docker build --pull -t "${IMAGE_TAG}" .
+          docker images "${IMAGE_NAME}"
+
+      - name: Smoke test image vừa build (sibling container qua DooD)
+        run: |
+          docker run --rm "${IMAGE_TAG}" sh -c "nginx -t && grep -q 'QuickBite' /usr/share/nginx/html/index.html"
+          echo "Smoke test PASSED cho image ${IMAGE_TAG}"
+
+      - name: Dọn dẹp image tạm sau CI (giữ disk sạch cho Self-Hosted Runner)
+        if: always() && env.IMAGE_TAG != ''
+        run: |
+          docker rmi -f "${IMAGE_TAG}" || true

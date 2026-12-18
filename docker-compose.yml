@@ -1,0 +1,62 @@
+# Self-Hosted GitHub Actions Runner (QuickBite) — Docker-outside-of-Docker (DooD)
+# Fix lỗi: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"
+#
+# Cách hoạt động:
+# - Ánh xạ trực tiếp Unix domain socket `/var/run/docker.sock` từ máy host vào trong container Runner.
+# - Mọi lệnh `docker info` / `docker build` chạy trong CI job sẽ giao tiếp trực tiếp với Docker Daemon
+#   trên máy chủ host thông qua socket này (mô hình DooD — Docker-outside-of-Docker).
+
+services:
+  github-runner:
+    image: myoung34/github-runner:${RUNNER_IMAGE_TAG:-ubuntu-noble}
+    container_name: quickbite-github-runner
+    restart: unless-stopped
+    environment:
+      # Phạm vi đăng ký: repo | org | ent
+      RUNNER_SCOPE: ${RUNNER_SCOPE:-repo}
+      REPO_URL: ${REPO_URL:?REPO_URL is required (e.g. https://github.com/LeDacHuy203/MD_05_Buoi8_Bai1)}
+
+      # Khuyến nghị dùng ACCESS_TOKEN (PAT với quyền repo) để tự động xin registration token khi restart.
+      # Nếu dùng short-lived RUNNER_TOKEN (lấy từ Settings > Actions > Runners), để trống ACCESS_TOKEN.
+      ACCESS_TOKEN: ${ACCESS_TOKEN:-}
+      RUNNER_TOKEN: ${RUNNER_TOKEN:-}
+
+      RUNNER_NAME: ${RUNNER_NAME:-quickbite-linux-runner-01}
+      RUNNER_WORKDIR: ${RUNNER_WORKDIR:-/tmp/github-runner}
+      LABELS: ${LABELS:-quickbite,linux,dood}
+      RUNNER_GROUP: ${RUNNER_GROUP:-Default}
+
+      # Chạy tiến trình runner dưới non-root user `runner` sau khi entrypoint tự đồng bộ GID của docker.sock
+      # Lưu ý: Nếu chạy trên Docker Desktop (Windows/macOS) mà gặp permission denied với docker.sock (GID 0),
+      # có thể đặt RUN_AS_ROOT=true trong file .env (chỉ dùng cho môi trường dev/lab cá nhân).
+      RUN_AS_ROOT: ${RUN_AS_ROOT:-false}
+
+      # Tuỳ chọn bật Ephemeral Runner (tự huỷ & tạo mới sau mỗi job để tránh nhiễm bẩn trạng thái)
+      EPHEMERAL: ${EPHEMERAL:-false}
+    volumes:
+      # [FIX CHÍNH - DooD]: Chia sẻ Docker Unix Socket của máy host vào container Runner
+      - /var/run/docker.sock:/var/run/docker.sock
+
+      # [QUAN TRỌNG CHO DooD]: Đường dẫn RUNNER_WORKDIR giữa host và container PHẢI trùng khớp 1:1
+      # để khi CI chạy `docker run -v $GITHUB_WORKSPACE:...`, Docker Daemon trên host resolve đúng đường dẫn.
+      - ${RUNNER_WORKDIR:-/tmp/github-runner}:${RUNNER_WORKDIR:-/tmp/github-runner}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # Giới hạn tài nguyên cho tiến trình Runner (lưu ý: các sibling container tạo qua DooD chạy trực tiếp trên host)
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'Runner.Listener' > /dev/null && docker info > /dev/null 2>&1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 45s

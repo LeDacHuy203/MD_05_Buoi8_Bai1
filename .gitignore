@@ -1,0 +1,16 @@
+# Secrets & local environment config (NEVER commit!)
+.env
+.env.local
+.env.*.local
+
+# Runner runtime workdir & logs
+_work/
+_diag/
+*.log
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
